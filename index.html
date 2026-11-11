@@ -3272,6 +3272,56 @@
             background: rgba(var(--color-hl-rgb), 0.15);
             color: var(--color-2);
         }
+
+        /* ===== Indikator "berhasil disalin" (tombol Salin tugas + toast) ===== */
+        .btn-copy-mini.copied {
+            opacity: 1;
+            background: #e6f4ea;
+            border-color: #28a745;
+            color: #1e7e34;
+        }
+
+        [data-theme="dark"] .btn-copy-mini.copied {
+            background: #14301f;
+            border-color: #4caf78;
+            color: #6fcf97;
+        }
+
+        .copy-toast {
+            position: fixed;
+            bottom: calc(172px + env(safe-area-inset-bottom, 0px));
+            left: 50%;
+            transform: translateX(-50%) translateY(12px);
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 10px 16px;
+            background: #21262f;
+            color: #ffffff;
+            border-radius: 999px;
+            font-size: 12.5px;
+            font-weight: 600;
+            box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28);
+            z-index: 3600;
+            opacity: 0;
+            pointer-events: none;
+            white-space: nowrap;
+            transition: opacity 0.2s ease, transform 0.2s ease;
+        }
+
+        .copy-toast.show {
+            opacity: 1;
+            transform: translateX(-50%) translateY(0);
+        }
+
+        .copy-toast svg {
+            flex: none;
+            stroke: #4ade80;
+        }
+
+        .copy-toast.error svg {
+            stroke: #ff6b6b;
+        }
     </style>
     <script>
         // ===== Cegah scroll dipaksa balik ke (0,0) dari luar kode kita =====
@@ -3612,6 +3662,11 @@
                 <button type="button" class="btn-edit-save" onclick="saveEditTask()">Simpan</button>
             </div>
         </div>
+    </div>
+
+    <div id="copyToast" class="copy-toast" role="status" aria-live="polite">
+        <svg id="copyToastIcon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+        <span id="copyToastMsg">Tugas disalin</span>
     </div>
 
     <div id="undoSnackbar" class="undo-snackbar">
@@ -6482,16 +6537,76 @@
         <span style="font-size: 10px; font-weight: bold; margin-left: 5px;"></span>
     </button>`;
                 list.appendChild(li);
-                document.getElementById(`btn-copy-${id}`).addEventListener('click', () => {
+                document.getElementById(`btn-copy-${id}`).addEventListener('click', (ev) => {
                     // Tebal/miring dibiarin (WhatsApp ngerti *x* & _x_); garis bawah dibuang karena WA gak punya
-                    copyTaskFormat(rawText.replace(FMT_INLINE[0][0], '$1$2'));
+                    copyTaskFormat(rawText.replace(FMT_INLINE[0][0], '$1$2'), ev.currentTarget);
                 });
             }
 
-            function copyTaskFormat(text) {
-                navigator.clipboard.writeText(text).catch(err => {
-                    console.error('Gagal menyalin: ', err);
-                });
+            // Cadangan kalau navigator.clipboard gak tersedia (mis. halaman dibuka lewat http://
+            // atau file:// di laptop, di mana API clipboard modern diblokir browser).
+            function copyTextFallback(text) {
+                const ta = document.createElement('textarea');
+                ta.value = text;
+                ta.setAttribute('readonly', '');
+                ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;pointer-events:none;';
+                document.body.appendChild(ta);
+                ta.select();
+                ta.setSelectionRange(0, ta.value.length);
+                let ok = false;
+                try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+                document.body.removeChild(ta);
+                return ok;
+            }
+
+            async function copyToClipboard(text) {
+                try {
+                    if (navigator.clipboard && window.isSecureContext) {
+                        await navigator.clipboard.writeText(text);
+                        return true;
+                    }
+                } catch (err) {
+                    console.error('Gagal menyalin (clipboard API): ', err);
+                }
+                return copyTextFallback(text);
+            }
+
+            let copyToastTimer = null;
+            function showCopyToast(ok) {
+                const el = document.getElementById('copyToast');
+                const msg = document.getElementById('copyToastMsg');
+                const icon = document.getElementById('copyToastIcon');
+                if (!el || !msg || !icon) return;
+                msg.textContent = ok ? 'Tugas disalin' : 'Gagal menyalin, coba lagi';
+                icon.innerHTML = ok
+                    ? '<polyline points="20 6 9 17 4 12"></polyline>'
+                    : '<line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line>';
+                el.classList.toggle('error', !ok);
+                el.classList.add('show');
+                clearTimeout(copyToastTimer);
+                copyToastTimer = setTimeout(() => el.classList.remove('show'), 1800);
+            }
+
+            // Tombol Salin berubah jadi hijau + tulisan "Tersalin" sebentar
+            function flashCopyButton(btn) {
+                if (!btn || !btn.isConnected) return;
+                const label = btn.querySelector('span');
+                btn.classList.add('copied');
+                if (label) label.textContent = 'Tersalin';
+                clearTimeout(btn._copyTimer);
+                btn._copyTimer = setTimeout(() => {
+                    btn.classList.remove('copied');
+                    if (label) label.textContent = '';
+                }, 1800);
+            }
+
+            // Kode warna ({=kuning:..} / {#merah:..}) dibuang, WhatsApp gak ngerti
+            async function copyTaskFormat(text, btn) {
+                const clean = typeof window.fmtColorStrip === 'function' ? window.fmtColorStrip(text) : text;
+                const ok = await copyToClipboard(clean);
+                if (ok) flashCopyButton(btn);
+                showCopyToast(ok);
+                return ok;
             }
             window.copyTaskFormat = copyTaskFormat;
 
@@ -7926,11 +8041,7 @@
             return window.fmtColorStrip(t);
         }).join('\n');
     };
-    // Tombol Salin: buang kode warna (WhatsApp gak ngerti)
-    copyTaskFormat = function (text) {
-        navigator.clipboard.writeText(window.fmtColorStrip(text)).catch(err => console.error('Gagal menyalin: ', err));
-    };
-    window.copyTaskFormat = copyTaskFormat;
+    // (Tombol Salin: pembuangan kode warna + indikator "tersalin" sudah ditangani di copyTaskFormat)
 
     function tokens(v) {
         const open = new RegExp('^\\{([=#])(' + NAMES + '):');
