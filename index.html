@@ -6572,12 +6572,12 @@
             }
 
             let copyToastTimer = null;
-            function showCopyToast(ok) {
+            function showCopyToast(ok, customMsg) {
                 const el = document.getElementById('copyToast');
                 const msg = document.getElementById('copyToastMsg');
                 const icon = document.getElementById('copyToastIcon');
                 if (!el || !msg || !icon) return;
-                msg.textContent = ok ? 'Tugas disalin' : 'Gagal menyalin, coba lagi';
+                msg.textContent = customMsg || (ok ? 'Tugas disalin' : 'Gagal menyalin, coba lagi');
                 icon.innerHTML = ok
                     ? '<polyline points="20 6 9 17 4 12"></polyline>'
                     : '<line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line>';
@@ -7119,29 +7119,60 @@
                 renderEditNewFiles();
             }
 
-            // ===== TEMPEL FOTO DARI CLIPBOARD (Ctrl+V / Cmd+V) =====
-            // Foto hasil screenshot / copy gambar bisa langsung ditempel:
+            // ===== TEMPEL FILE DARI CLIPBOARD (Ctrl+V / Cmd+V) =====
+            // Semua jenis file bisa langsung ditempel, gak perlu disimpan/dipilih manual dulu:
+            // foto/screenshot, dokumen (PDF, Word, Excel, PPT), video, musik, ZIP, dll.
+            // Caranya: copy file-nya (di File Explorer/Finder, atau "Copy image" di browser),
+            // lalu Ctrl+V di halaman Tugas.
             // - Kalau modal Edit Tugas lagi kebuka -> masuk ke lampiran baru edit.
             // - Kalau lagi di tab Tugas -> masuk ke preview tugas baru.
             // Paste teks biasa tetap jalan normal (gak diganggu).
             document.addEventListener('paste', function (e) {
-                const items = (e.clipboardData && e.clipboardData.items) ? Array.from(e.clipboardData.items) : [];
-                const imageFiles = items
-                    .filter(it => it.kind === 'file' && it.type && it.type.startsWith('image/'))
-                    .map(it => it.getAsFile())
-                    .filter(Boolean);
-                if (imageFiles.length === 0) return; // bukan gambar -> biarin paste teks normal
+                const cd = e.clipboardData;
+                if (!cd) return;
 
-                // Kasih nama unik, soalnya gambar dari clipboard namanya selalu "image.png"
+                let files = Array.from(cd.files || []);
+                if (files.length === 0 && cd.items) {
+                    files = Array.from(cd.items)
+                        .filter(it => it.kind === 'file')
+                        .map(it => it.getAsFile())
+                        .filter(Boolean);
+                }
+                if (files.length === 0) return; // gak ada file -> biarin paste teks normal
+
+                // Copy dari Word/Excel/web biasanya ikut bawa gambar render PLUS teks aslinya.
+                // Kalau ada teks beneran dan semua file-nya cuma gambar, utamakan paste teks.
+                // (Di Mac, copy file dari Finder ikut bawa teks berupa nama file-nya -> tetap
+                // dianggap file, bukan teks.)
+                const text = (cd.getData('text/plain') || '').trim();
+                const allImages = files.every(f => (f.type || '').startsWith('image/'));
+                const textIsJustFileNames = text !== '' && text.split(/\r?\n/).every(line => files.some(f => f.name === line.trim()));
+                if (text !== '' && allImages && !textIsJustFileNames) return;
+
+                // Folder yang di-copy muncul sebagai file kosong -> dilewati
+                const valid = files.filter(f => f.size > 0);
+                if (valid.length === 0) {
+                    e.preventDefault();
+                    showAlert("Waduh", "Yang kamu tempel kosong atau berupa folder. Folder belum bisa ditempel, coba zip dulu ya.");
+                    return;
+                }
+
+                // Gambar dari clipboard (screenshot dll) namanya selalu "image.png" -> kasih nama unik.
+                // File lain tetap pakai nama aslinya.
                 const d = new Date();
                 const pad = n => String(n).padStart(2, '0');
                 const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
-                const named = imageFiles.map((f, i) => {
-                    const ext = (f.type.split('/')[1] || 'png').replace('jpeg', 'jpg').replace(/[^a-z0-9]/gi, '');
+                const named = valid.map((f, i) => {
+                    const generic = !f.name || /^image\.\w+$/i.test(f.name);
+                    if (!generic) return f;
+                    const ext = ((f.type || '').split('/')[1] || 'png').replace('jpeg', 'jpg').replace(/[^a-z0-9]/gi, '') || 'png';
                     return new File([f], `foto-tempel-${stamp}-${i + 1}.${ext}`, { type: f.type, lastModified: Date.now() });
                 });
 
-                if (routeIncomingFiles(named)) e.preventDefault();
+                if (routeIncomingFiles(named)) {
+                    e.preventDefault();
+                    showCopyToast(true, named.length === 1 ? 'File ditempel' : `${named.length} file ditempel`);
+                }
             });
 
             // Nentuin file masuk ke mana (dipakai paste & drag-drop).
