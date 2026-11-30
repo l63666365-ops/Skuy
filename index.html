@@ -6082,8 +6082,10 @@
                 let jadwalBesok = (typeof jadwalData !== 'undefined' && typeof weekKeyTarget !== 'undefined' && jadwalData[weekKeyTarget])
                     ? jadwalData[weekKeyTarget][namaHariTarget] || []
                     : [];
-                // Tanggal libur penuh di kalender akademik -> jadwalnya kosong, sama kayak tab Jadwal
-                if (isPreview && typeof getEventForDate === 'function' && typeof EVENT_META !== 'undefined') {
+                // Tanggal libur penuh di kalender akademik (ujian PTS/PAS/ASAJ, libur, raport, dll)
+                // -> jadwalnya kosong, sama kayak tab Jadwal. Berlaku di mode normal DAN mode intip,
+                // jadi pas ujian gak ada tugas yang dikasih label kuning HARI INI/BESOK.
+                if (typeof getEventForDate === 'function' && typeof EVENT_META !== 'undefined') {
                     const ev = getEventForDate(targetDate);
                     if (ev && EVENT_META[ev.tipe] && EVENT_META[ev.tipe].liburPenuh) jadwalBesok = [];
                 }
